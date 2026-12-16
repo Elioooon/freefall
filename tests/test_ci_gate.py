@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import random
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -172,3 +174,105 @@ def test_a_job_key_written_plainly_still_needs_a_timeout(gate, tmp_path, key):
     text = GOOD.replace("  a:\n", key).replace("    timeout-minutes: 5\n", "")
     problems = problems_of(gate, tmp_path, text)
     assert any("job a has no timeout-minutes" in p for p in problems), problems
+
+
+def _email(local, domain):
+    return local + "@" + domain
+
+
+def _email_results(matches):
+    return [(match.span(), match.group()) for match in matches]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "plain words",
+        "a" * 1000,
+        _email("user", "example.org"),
+        _email("name+tag", "example.org"),
+        _email("first", "host.invalid") + " " + _email("second", "example.org"),
+        _email("a", "users.noreply.github.com") + "+" + _email("private", "host.invalid"),
+        _email("a", "b.comtwo") + "@other.org",
+        _email("a", "b.com") + "+" + _email("two", "other.org"),
+        _email("a", "b.com") + "-" + _email("two", "other.org"),
+        _email("a", "b.com") + "/" + _email("two", "other.org"),
+        _email("a", "b.com") + "@other.org",
+        _email("a", "invalid") + "@valid.org",
+        _email("a", "domain.123") + " " + _email("example", "valid.org"),
+        _email("a..b", "a-b.example"),
+        _email(".+--", "a-b.example"),
+        _email("x", "\u00e9.example"),
+        _email("\u00e9", "host.example"),
+        _email("\u4e2d\u6587", "host.example"),
+        _email("x", "y.c\u4e2d\u6587"),
+        _email("one", "host.invalid") + "\n" + _email("two", "example.org"),
+    ],
+)
+def test_email_scan_preserves_original_match_spans_and_values(gate, text):
+    assert _email_results(gate.email_matches(text)) == _email_results(gate.EMAIL.finditer(text))
+
+
+def test_email_scan_seeded_differential_matches(gate):
+    rng = random.Random(837974)
+    alphabet = "abcABC019._+-@/ :;,\n\u00e9\u4e2d"
+    fragments = [
+        _email("a", "b.com"),
+        _email("first", "example.org"),
+        _email("x", "users.noreply.github.com"),
+        "@invalid",
+        _email("a", "b.com") + "+" + _email("private", "host.invalid"),
+    ]
+    for _ in range(4000):
+        text = "".join(rng.choice(alphabet) for _ in range(rng.randrange(1, 120)))
+        if rng.randrange(2):
+            position = rng.randrange(len(text) + 1)
+            text = text[:position] + rng.choice(fragments) + text[position:]
+        assert _email_results(gate.email_matches(text)) == _email_results(gate.EMAIL.finditer(text)), repr(text)
+
+
+def test_leaks_does_not_search_no_at_word_suffixes(gate, tmp_path, monkeypatch):
+    path = tmp_path / "fixture.txt"
+    path.write_text("a" * 100000, encoding="utf-8")
+    monkeypatch.setattr(gate, "ROOT", tmp_path)
+    monkeypatch.setattr(gate, "tracked_text_files", lambda skip=(): [path])
+    matcher = Mock()
+    matcher.finditer.side_effect = AssertionError("must not search every word suffix")
+    monkeypatch.setattr(gate, "EMAIL", matcher)
+    assert gate.leaks() == []
+    matcher.finditer.assert_not_called()
+    matcher.match.assert_not_called()
+
+
+def test_invalid_email_domain_checks_one_candidate(gate, monkeypatch):
+    matcher = Mock(wraps=gate.EMAIL)
+    monkeypatch.setattr(gate, "EMAIL", matcher)
+    assert list(gate.email_matches("a" * 100000 + "@invalid")) == []
+    assert matcher.match.call_count == 1
+
+
+def test_leaks_keeps_email_classification_and_machine_paths(gate, tmp_path, monkeypatch):
+    path = tmp_path / "fixture.txt"
+    personal = _email("person", "private.invalid")
+    machine = "/home/" + "person/project"
+    path.write_text(
+        "a" * 30000 + "\n" + machine + "\n" + _email("user", "example.org") + "\n" + personal + "\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(gate, "ROOT", tmp_path)
+    monkeypatch.setattr(gate, "tracked_text_files", lambda skip=(): [path])
+    findings = gate.leaks()
+    assert len(findings) == 2
+    assert "fixture.txt:2: machine path" in findings[0]
+    assert "fixture.txt:4: email" in findings[1]
+
+
+def test_leaks_keeps_adjacent_private_address_after_allowed_noreply(gate, tmp_path, monkeypatch):
+    path = tmp_path / "fixture.txt"
+    private = _email("private", "host.invalid")
+    path.write_text(_email("a", "users.noreply.github.com") + "+" + private, encoding="utf-8")
+    monkeypatch.setattr(gate, "ROOT", tmp_path)
+    monkeypatch.setattr(gate, "tracked_text_files", lambda skip=(): [path])
+    findings = gate.leaks()
+    assert len(findings) == 1
+    assert "+" + private in findings[0]

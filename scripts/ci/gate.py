@@ -19,6 +19,7 @@ import re
 import subprocess
 import sys
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -58,6 +59,7 @@ MACHINE_PATH = re.compile(
     r"/Users/(?!Shared\b)[A-Za-z0-9._-]+|/home/[a-z][a-z0-9._-]+|[A-Z]:\\{1,2}Users\\{1,2}(?!runneradmin\b)\w+"
 )
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[A-Za-z][\w.-]*")
+EMAIL_START = re.compile(r"(?<![\w.+-])[\w.+-]+@")
 EMAIL_OK = re.compile(r"@(example\.(com|org|net)|users\.noreply\.github\.com)$")
 SKIP_DIRS = ("docs/",)  # the website: generated from a template the export already scanned
 
@@ -74,6 +76,19 @@ def tracked_text_files(skip: tuple[str, ...] = SKIP_DIRS) -> list[Path]:
     return files
 
 
+def email_matches(text: str) -> Iterator[re.Match[str]]:
+    """Try each local-part run once, retaining the original non-overlapping matches."""
+    cursor = 0
+    for candidate in EMAIL_START.finditer(text):
+        start = max(cursor, candidate.start())
+        if start >= candidate.end() - 1:
+            continue
+        match = EMAIL.match(text, start)
+        if match is not None:
+            cursor = match.end()
+            yield match
+
+
 def leaks() -> list[str]:
     problems = []
     for p in tracked_text_files():
@@ -85,7 +100,7 @@ def leaks() -> list[str]:
         for i, line in enumerate(text.splitlines(), start=1):
             if MACHINE_PATH.search(line):
                 problems.append(f"{rel}:{i}: machine path: {line.strip()[:160]}")
-            for m in EMAIL.finditer(line):
+            for m in email_matches(line):
                 if not EMAIL_OK.search(m.group(0)):
                     problems.append(f"{rel}:{i}: email: {line.strip()[:160]}")
     return problems
