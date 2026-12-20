@@ -38,8 +38,13 @@ class Reply(httpx.AsyncByteStream):
 
 
 @pytest.fixture
-def doctor(monkeypatch, capsys):
-    cfg = Config(provider="gemini:fixture", decider="local", key_envs={"gemini": ["FREEFALL_TEST_PING_KEY"]})
+def doctor(monkeypatch, capsys, tmp_path):
+    cfg = Config(
+        provider="gemini:fixture",
+        decider="local",
+        key_envs={"gemini": ["FREEFALL_TEST_PING_KEY"]},
+        data_dir=str(tmp_path / "doctor-data"),
+    )
     monkeypatch.setenv("FREEFALL_TEST_PING_KEY", "fixture")
     monkeypatch.setattr(cli, "_config_from_args", lambda args: cfg)
     monkeypatch.setattr(cli, "_perm_checks", lambda: [])
