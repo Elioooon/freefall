@@ -13,8 +13,14 @@ KEY_ENV = "FREEFALL_TEST_VERCEL_KEY"
 
 
 @pytest.fixture
-def doctor(monkeypatch, capsys):
-    cfg = Config(provider=MODEL, decider="local", key_envs={"vercel": [KEY_ENV]})
+def doctor(monkeypatch, capsys, tmp_path):
+    monkeypatch.delenv("FREEFALL_VERCEL_BASE_URL", raising=False)
+    cfg = Config(
+        provider=MODEL,
+        decider="local",
+        key_envs={"vercel": [KEY_ENV]},
+        data_dir=str(tmp_path / "doctor-data"),
+    )
     monkeypatch.setenv(KEY_ENV, "fixture")
     monkeypatch.setattr(cli, "_config_from_args", lambda args: cfg)
     monkeypatch.setattr(cli, "_perm_checks", lambda: [])
