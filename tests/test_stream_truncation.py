@@ -85,7 +85,7 @@ def test_token_limit_drops_the_partial_line_but_keeps_finished_lines(monkeypatch
     assert [e.kind for e in backend.posted].count("mouse_down") == 1
     assert brain.provider.timing.truncated
     assert any("token limit" in feedback for feedback in brain.feedback)
-    assert [kind for kind, _ in logs].count("stream_truncated") == 1
+    assert [fields["raw"] for kind, fields in logs if kind == "reply_cut"] == [tail]
     assert not any(kind == "rejected" for kind, _ in logs)
 
 
@@ -95,7 +95,7 @@ def test_normal_stop_still_flushes_an_unterminated_command(monkeypatch, vendor, 
     brain, result, _, _, logs = run_plan(monkeypatch, vendor, [(f"click 10 10\n{tail}", False)])
     assert [t.command for t in result.timings] == ["click 10 10", tail]
     assert not brain.provider.timing.truncated
-    assert not any(kind == "stream_truncated" for kind, _ in logs)
+    assert not any(kind == "reply_cut" for kind, _ in logs)
 
 
 @pytest.mark.parametrize("vendor", ["anthropic", "openai-compatible", "gemini"])
